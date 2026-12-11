@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đàn Tranh Ảo — Prototype hand-tracking</title>
+<style>
+  :root{
+    --bg:#120d0a; --panel:#1d150f; --panel2:#261b12; --line:#3d2c1c;
+    --text:#f3e7d3; --muted:#b8a184; --gold:#e8b34b; --gold2:#ffdf8e; --red:#c8432b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#33200f,var(--bg));color:var(--text);
+       font-family:ui-sans-system,system-ui,"Segoe UI",Roboto,Arial,sans-serif;min-height:100vh}
+  header{max-width:1180px;margin:0 auto;padding:26px 20px 10px;display:flex;flex-wrap:wrap;gap:14px;align-items:end;justify-content:space-between}
+  h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(28px,4vw,44px);margin:0;letter-spacing:.5px}
+  h1 span{color:var(--gold)}
+  .sub{color:var(--muted);margin-top:6px;max-width:640px;line-height:1.5}
+  .badge{border:1px solid var(--line);background:var(--panel);border-radius:999px;padding:8px 14px;color:var(--muted);font-size:13px;white-space:nowrap}
+  .badge b{color:var(--gold2)}
+  main{max-width:1180px;margin:0 auto;padding:12px 20px 34px}
+  .stage{position:relative;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#000;
+         box-shadow:0 24px 60px rgba(0,0,0,.55);aspect-ratio:16/9}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
+  .hud{position:absolute;left:14px;top:12px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
+  .chip{background:rgba(10,6,3,.66);border:1px solid rgba(232,179,75,.35);color:var(--gold2);
+        padding:6px 11px;border-radius:999px;font-size:12.5px;backdrop-filter:blur(4px)}
+  .status{position:absolute;left:14px;bottom:12px;right:14px;pointer-events:none;
+          background:rgba(10,6,3,.66);border:1px solid rgba(232,179,75,.25);border-radius:12px;
+          padding:10px 14px;font-size:14px;line-height:1.45;backdrop-filter:blur(4px)}
+  .controls{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px;align-items:center}
+  button,select{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:12px;
+        padding:11px 16px;font-size:14.5px;cursor:pointer}
+  button:hover,select:hover{border-color:var(--gold)}
+  button.primary{background:linear-gradient(180deg,#f0c15c,#d99a2b);color:#241505;font-weight:700;border-color:#f0c15c}
+  button.rec.on{background:var(--red);color:#fff;border-color:var(--red)}
+  label.ctl{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13.5px;background:var(--panel);
+        border:1px solid var(--line);border-radius:12px;padding:9px 13px}
+  input[type=range]{accent-color:var(--gold);width:110px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:16px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 18px;line-height:1.55}
+  .card h3{margin:0 0 8px;font-size:15px;color:var(--gold2)}
+  .card p,.card li{color:var(--muted);font-size:14px}
+  .card ul{margin:0;padding-left:18px}
+  a.dl{color:var(--gold2);font-weight:700}
+  footer{max-width:1180px;margin:0 auto;padding:0 20px 30px;color:#7d6a52;font-size:13px;line-height:1.6}
+  code{background:#00000055;padding:1px 6px;border-radius:6px;color:var(--gold2)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Đàn Tranh <span>Ảo</span></h1>
+    <div class="sub">Prototype hand-tracking: gảy 16 dây ngũ cung bằng tay trước webcam, tay còn lại chụm ngón để nhấn / rung / vuốt cao độ. Không có camera vẫn chơi được bằng chuột.</div>
+  </div>
+  <div class="badge">MediaPipe HandLandmarker · Karplus-Strong · <b>chạy 100% trong trình duyệt</b></div>
+</header>
+
+<main>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="hud">
+      <div class="chip" id="chipFps">FPS —</div>
+      <div class="chip" id="chipInfer">Tracking —</div>
+      <div class="chip" id="chipBend">Nhấn/rung: 0 cent</div>
+    </div>
+    <div class="status" id="status">Bấm <b>Bật camera &amp; chơi</b> rồi đưa hai tay vào khung hình, cách camera khoảng 50–80&nbsp;cm, đủ sáng. Hoặc bấm <b>Chơi bằng chuột</b> / <b>Nghe thử</b> để nghe tiếng đàn trước.</div>
+  </div>
+
+  <div class="controls">
+    <button class="primary" id="btnCam">📷 Bật camera &amp; chơi</button>
+    <button id="btnMouse">🖱️ Chơi bằng chuột</button>
+    <button id="btnDemo">▶ Nghe thử một đoạn</button>
+    <button class="rec" id="btnRec">⏺ Ghi hình</button>
+    <button id="btnFull">⛶ Toàn màn hình</button>
+    <label class="ctl">Điệu / tông
+      <select id="selScale">
+        <option value="50" selected>Rê ngũ cung</option>
+        <option value="48">Đô ngũ cung</option>
+        <option value="52">Mi ngũ cung</option>
+        <option value="45">La ngũ cung (trầm)</option>
+      </select>
+    </label>
+    <label class="ctl">Độ nhạy gảy <input type="range" id="rngSens" min="0" max="100" value="55"></label>
+    <label class="ctl">Vang hộp đàn <input type="range" id="rngVerb" min="0" max="100" value="45"></label>
+    <label class="ctl"><input type="checkbox" id="chkSkel" checked> Hiện khung tay</label>
+    <span id="recOut"></span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h3>🖐️ Cách chơi bằng tay</h3>
+      <ul>
+        <li><b>Gảy:</b> quét ngón cái / trỏ / giữa cắt qua dây. Quét càng nhanh tiếng càng to và đanh. Lướt qua nhiều dây = kỹ thuật <i>á</i>.</li>
+        <li><b>Nhấn / vuốt:</b> tay còn lại chụm ngón cái–trỏ rồi nâng lên / hạ xuống để uốn cao độ của dây đang ngân.</li>
+        <li><b>Rung:</b> giữ chụm ngón hơn 0,35 giây, tiếng tự rung như tay trái nhấn dây thật.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>🎛️ Công nghệ trong bản này</h3>
+      <ul>
+        <li>MediaPipe HandLandmarker: 21 điểm khớp/tay, 2 tay, GPU delegate, làm mượt One Euro Filter + dự đoán 1 frame.</li>
+        <li>Gảy nhận diện theo đoạn thẳng đầu ngón tay cắt qua dây; vận tốc → lực gảy.</li>
+        <li>Tiếng dây tổng hợp vật lý Karplus-Strong + transient móng gảy + cộng hưởng hộp đàn (convolver).</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>⚠️ Nếu camera không lên</h3>
+      <ul>
+        <li>Trang phải chạy qua <code>https://</code> hoặc <code>localhost</code> — mở file trực tiếp (<code>file://</code>) trình duyệt sẽ chặn camera.</li>
+        <li>Chạy local: <code>python3 -m http.server 8000</code> trong thư mục này rồi mở <code>http://localhost:8000</code> bằng Chrome/Edge.</li>
+        <li>Đủ sáng, nền không quá rối, tay đừng chồng lên nhau lâu.</li>
+      </ul>
+    </div>
+  </div>
+</main>
+<footer>Prototype V1 để đánh giá cảm giác chơi và chất tiếng. Hình ảnh camera chỉ xử lý ngay trên máy của bạn, không gửi đi đâu.</footer>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const stage = $('stage'), cv = $('cv'), ctx2d = cv.getContext('2d');
+const statusEl = $('status');
+const setStatus = html => statusEl.innerHTML = html;
+
+/* ---------------- Đàn: 16 dây ngũ cung ---------------- */
+const PENTA = [0,2,4,7,9];
+const NOTE_NAMES = ['Đô','Đô#','Rê','Rê#','Mi','Fa','Fa#','Sol','Sol#','La','La#','Si'];
+let rootMidi = 50;
+const strings = [];
+function buildStrings(){
+  strings.length = 0;
+  for(let i=0;i<16;i++){
+    const midi = rootMidi + Math.floor(i/5)*12 + PENTA[i%5];
+    strings.push({
+      i, midi,
+      freq: 440*Math.pow(2,(midi-69)/12),
+      label: NOTE_NAMES[midi%12] + (Math.floor(midi/12)-1),
+      energy:0, phase:Math.random()*6.28, lastPluck:-1e9
+    });
+  }
+}
+buildStrings();
+
+/* ---------------- Audio: Karplus-Strong + hộp đàn ---------------- */
+let AC=null, master=null, wetGain=null, recDest=null;
+const bufferCache = new Map();
+const activeVoices = new Set();
+
+function initAudio(){
+  if(AC){ if(AC.state==='suspended') AC.resume(); return; }
+  AC = new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+  const comp = AC.createDynamicsCompressor();
+  comp.threshold.value=-14; comp.ratio.value=6; comp.attack.value=0.002; comp.release.value=0.18;
+  comp.connect(AC.destination);
+  master = AC.createGain(); master.gain.value=0.9; master.connect(comp);
+  // Cộng hưởng hộp đàn: impulse response suy giảm, lọc trầm dần
+  const irLen = Math.floor(AC.sampleRate*1.9);
+  const ir = AC.createBuffer(2, irLen, AC.sampleRate);
+  for(let ch=0;ch<2;ch++){
+    const d = ir.getChannelData(ch); let lp=0;
+    for(let n=0;n<irLen;n++){
+      const t=n/AC.sampleRate;
+      const white=(Math.random()*2-1)*Math.exp(-t*3.4);
+      lp += 0.16*(white-lp);               // càng về sau càng trầm như hộp gỗ
+      d[n]=lp*1.6;
+    }
+  }
+  const conv = AC.createConvolver(); conv.buffer=ir;
+  wetGain = AC.createGain(); wetGain.gain.value = $('rngVerb').value/100*0.55;
+  master.connect(conv); conv.connect(wetGain); wetGain.connect(comp);
+  recDest = AC.createMediaStreamDestination(); master.connect(recDest);
+}
+
+function ksBuffer(str, velBucket){
+  const key = str.midi+'_'+velBucket;
+  if(bufferCache.has(key)) return bufferCache.get(key);
+  const sr=AC.sampleRate, f=str.freq;
+  const dur=Math.max(2.2, Math.min(4.0, 4.2 - f/650));
+  const len=Math.floor(sr*dur);
+  const buf=AC.createBuffer(1,len,sr), out=buf.getChannelData(0);
+  const N=Math.max(2,Math.round(sr/f));
+  const ring=new Float32Array(N);
+  const bright=0.25+velBucket*0.3;                    // gảy mạnh -> sáng hơn
+  let lp=0;
+  const exc=new Float32Array(N);
+  for(let n=0;n<N;n++){ const w=Math.random()*2-1; lp+=bright*(w-lp); exc[n]=lp; }
+  const pickPos=Math.floor(N*0.16);                   // vị trí móng gảy trên dây
+  for(let n=0;n<N;n++) ring[n]=exc[n]-(n>=pickPos?exc[n-pickPos]*0.72:0);
+  // Extended Karplus-Strong: blend S nhỏ dần ở dây cao, nếu không
+  // lowpass trong vòng lặp sẽ giết độ ngân của dây cao quá nhanh.
+  const S=Math.max(0.06,Math.min(0.30,90/f));
+  const decayRate=Math.min(1.7,0.42+f/900);           // tốc độ tắt tiếng / giây
+  const decay=Math.exp(-decayRate/f);                 // hệ số suy giảm mỗi chu kỳ dây
+  let idx=0;
+  for(let n=0;n<len;n++){
+    const cur=ring[idx], nxt=ring[(idx+1)%N];
+    out[n]=cur;
+    ring[idx]=decay*((1-S)*cur+S*nxt);                // hài cao tắt trước hài thấp
+    idx=(idx+1)%N;
+  }
+  // Thân tiếng: cơ bản + hài 2 của hộp đàn, và transient móng gảy
+  for(let n=0;n<len;n++){
+    const t=n/sr;
+    out[n]+=0.10*Math.sin(2*Math.PI*f*t)*Math.exp(-t*2.2)
+           +0.03*Math.sin(4*Math.PI*f*t)*Math.exp(-t*4.0);
+    if(n<sr*0.008) out[n]+=(Math.random()*2-1)*0.14*(1-n/(sr*0.008))*(0.4+velBucket*0.3);
+  }
+  // Chuẩn hoá theo RMS đoạn ngân (không theo peak của transient),
+  // rồi nén mềm tanh: tiếng ngân đầy, đỉnh gảy không chói.
+  let sum=0,cnt=0;
+  for(let n=Math.floor(sr*0.05);n<Math.floor(sr*0.4);n++){ sum+=out[n]*out[n]; cnt++; }
+  const rms=Math.sqrt(sum/Math.max(1,cnt))||1;
+  const g=0.34/rms;
+  for(let n=0;n<len;n++) out[n]=Math.tanh(out[n]*g);
+  bufferCache.set(key,buf);
+  return buf;
+}
+
+let bendCents=0, bendTarget=0, pinchSince=0;
+function pluck(str, velocity, pan=0){
+  initAudio();
+  const now=performance.now();
+  if(now-str.lastPluck<70) return;
+  str.lastPluck=now;
+  const velBucket = velocity<0.4?0:(velocity<0.72?1:2);
+  const src=AC.createBufferSource();
+  src.buffer=ksBuffer(str,velBucket);
+  src.playbackRate.value=Math.pow(2,bendCents/1200);
+  const g=AC.createGain(); g.gain.value=0.16+velocity*0.62;
+  let node=g;
+  if(AC.createStereoPanner){ const p=AC.createStereoPanner(); p.pan.value=Math.max(-0.7,Math.min(0.7,pan)); g.connect(p); node=p; }
+  src.connect(g); node.connect(master);
+  const voice={src,str}; activeVoices.add(voice);
+  src.onended=()=>activeVoices.delete(voice);
+  src.start();
+  str.energy=Math.min(1.2,0.35+velocity);
+  spawnParticles(str,velocity);
+}
+
+/* ---------------- Hình học sân khấu ---------------- */
+let W=960,H=540,DPR=1;
+function resize(){
+  DPR=Math.min(2,window.devicePixelRatio||1);
+  W=stage.clientWidth; H=stage.clientHeight;
+  cv.width=W*DPR; cv.height=H*DPR;
+}
+new ResizeObserver(resize).observe(stage); resize();
+
+const stringGeom = i => ({
+  x1:W*0.085, x2:W*0.945,
+  y:H*0.16 + (H*0.68)*(i/15)
+});
+
+/* ---------------- Hạt sáng khi gảy ---------------- */
+const particles=[];
+function spawnParticles(str,vel){
+  const g=stringGeom(str.i);
+  for(let k=0;k<10+vel*16;k++){
+    particles.push({x:g.x1+Math.random()*(g.x2-g.x1), y:g.y,
+      vx:(Math.random()-0.5)*60, vy:-30-Math.random()*90*vel,
+      life:1, r:1+Math.random()*2.2});
+  }
+}
+
+/* ---------------- One Euro Filter ---------------- */
+class OneEuro{
+  constructor(minCutoff=1.6,beta=0.02){this.minCutoff=minCutoff;this.beta=beta;this.x=null;this.dx=0;this.t=null;}
+  alpha(cutoff,dt){const tau=1/(2*Math.PI*cutoff);return 1/(1+tau/dt);}
+  filter(x,t){
+    if(this.x===null){this.x=x;this.t=t;return x;}
+    const dt=Math.max(1e-3,(t-this.t)/1000); this.t=t;
+    const dx=(x-this.x)/dt;
+    const aD=this.alpha(1.0,dt); this.dx=aD*dx+(1-aD)*this.dx;
+    const cutoff=this.minCutoff+this.beta*Math.abs(this.dx);
+    const a=this.alpha(cutoff,dt);
+    this.x=a*x+(1-a)*this.x;
+    return this.x;
+  }
+}
+
+/* ---------------- Nhận diện gảy ---------------- */
+const fingerState=new Map();   // key -> {prev:{x,y,t}, fx, fy, lastByString:Map}
+const cooldown=new Map();
+function fingerCross(key,x,y,t){
+  let st=fingerState.get(key);
+  if(!st){ st={fx:new OneEuro(),fy:new OneEuro(),prev:null}; fingerState.set(key,st); }
+  const sx=st.fx.filter(x,t), sy=st.fy.filter(y,t);
+  // dự đoán trước ~1 frame để bù độ trễ tracking
+  let px=sx, py=sy;
+  if(st.prev){
+    const dt=Math.max(1,t-st.prev.t);
+    px=sx+Math.max(-40,Math.min(40,(sx-st.prev.x)/dt*16));
+    py=sy+Math.max(-40,Math.min(40,(sy-st.prev.y)/dt*16));
+  }
+  if(st.prev && t-st.prev.t<140){
+    const dt=(t-st.prev.t)/1000;
+    const speedY=Math.abs(py-st.prev.y)/dt/H;          // chiều cao khung hình / giây
+    const sens=$('rngSens').value/100;
+    const minSpeed=0.55-sens*0.42;
+    if(speedY>minSpeed){
+      for(const str of strings){
+        const g=stringGeom(str.i);
+        const a=st.prev.y-g.y, b=py-g.y;
+        if(a===0||a*b>0) continue;
+        const frac=a/(a-b);
+        const crossX=st.prev.x+(px-st.prev.x)*frac;
+        if(crossX<g.x1||crossX>g.x2) continue;
+        const ck=key+'_'+str.i;
+        if(t-(cooldown.get(ck)||0)<95) continue;
+        cooldown.set(ck,t);
+        const vel=Math.max(0.15,Math.min(1,(speedY-minSpeed)/2.1));
+        pluck(str,vel,(crossX/W-0.5)*1.1);
+      }
+    }
+  }
+  st.prev={x:px,y:py,t};
+}
+const fingerReset=key=>{const st=fingerState.get(key); if(st) st.prev=null;};
+
+/* ---------------- Camera + MediaPipe ---------------- */
+const video=document.createElement('video');
+video.playsInline=true; video.muted=true;
+let landmarker=null, camOn=false, lastVideoTime=-1, inferMs=0;
+let hands=[];   // [{pts:[{x,y}...], pinch:bool}]
+const CONNECTIONS=[[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],
+                   [9,13],[13,14],[14,15],[15,16],[13,17],[17,18],[18,19],[19,20],[0,17]];
+const PLUCK_FINGERS=[4,8,12];
+
+async function startCamera(){
+  initAudio();
+  setStatus('Đang tải model tracking tay và mở camera…');
+  try{
+    const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/+esm');
+    const fileset=await vision.FilesetResolver.forVisionTasks(
+      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+    const opts=delegate=>({
+      baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate},
+      runningMode:'VIDEO', numHands:2,
+      minHandDetectionConfidence:0.5, minHandPresenceConfidence:0.5, minTrackingConfidence:0.5
+    });
+    try{ landmarker=await vision.HandLandmarker.createFromOptions(fileset,opts('GPU')); }
+    catch(e){ landmarker=await vision.HandLandmarker.createFromOptions(fileset,opts('CPU')); }
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'}, audio:false});
+    video.srcObject=stream;
+    await video.play();
+    camOn=true;
+    setStatus('<b>Đang chơi bằng tay.</b> Quét ngón cái/trỏ/giữa qua dây để gảy. Tay còn lại chụm cái–trỏ, nâng/hạ để nhấn–vuốt, giữ chụm để rung.');
+  }catch(err){
+    console.error(err);
+    setStatus('Không mở được camera/model ('+err.name+'). Kiểm tra quyền camera và việc trang chạy qua https/localhost. Bạn vẫn chơi được bằng chuột, hoặc bấm Nghe thử.');
+  }
+}
+
+function coverMap(lm){
+  const vw=video.videoWidth||1280, vh=video.videoHeight||720;
+  const s=Math.max(W/vw,H/vh), dw=vw*s, dh=vh*s;
+  const ox=(W-dw)/2, oy=(H-dh)/2;
+  return {x:W-(ox+lm.x*dw), y:oy+lm.y*dh};   // gương như soi gương
+}
+
+let pinchAnchorY=null;
+function processHands(t){
+  hands=[];
+  if(!camOn||!landmarker||video.readyState<2) return;
+  if(video.currentTime===lastVideoTime) return;
+  lastVideoTime=video.currentTime;
+  const t0=performance.now();
+  let res;
+  try{ res=landmarker.detectForVideo(video,t); }catch(e){ return; }
+  inferMs=inferMs*0.8+(performance.now()-t0)*0.2;
+  const seen=new Set();
+  let anyPinch=false;
+  (res.landmarks||[]).forEach((lms,hi)=>{
+    const pts=lms.map(coverMap);
+    const handSize=Math.hypot(pts[0].x-pts[9].x,pts[0].y-pts[9].y)||1;
+    const pinchDist=Math.hypot(pts[4].x-pts[8].x,pts[4].y-pts[8].y)/handSize;
+    const pinch=pinchDist<0.34;
+    hands.push({pts,pinch});
+    if(pinch){
+      anyPinch=true;
+      const midY=(pts[4].y+pts[8].y)/2;
+      if(pinchAnchorY===null){ pinchAnchorY=midY; pinchSince=t; }
+      bendTarget=Math.max(-200,Math.min(320,(pinchAnchorY-midY)/H*950));
+      PLUCK_FINGERS.forEach(f=>fingerReset(hi+'_'+f));
+    }else{
+      for(const f of PLUCK_FINGERS){
+        const key=hi+'_'+f; seen.add(key);
+        fingerCross(key,pts[f].x,pts[f].y,t);
+      }
+    }
+  });
+  if(!anyPinch){ pinchAnchorY=null; bendTarget=0; }
+  for(const key of fingerState.keys())
+    if(!key.startsWith('mouse') && !seen.has(key)) fingerReset(key);
+}
+
+/* ---------------- Chuột / cảm ứng ---------------- */
+let pointerDown=false;
+cv.addEventListener('pointerdown',e=>{
+  initAudio(); pointerDown=true; cv.setPointerCapture(e.pointerId);
+  const r=cv.getBoundingClientRect();
+  fingerReset('mouse');
+  fingerCross('mouse',e.clientX-r.left,e.clientY-r.top,performance.now());
+});
+cv.addEventListener('pointermove',e=>{
+  if(!pointerDown) return;
+  const r=cv.getBoundingClientRect();
+  fingerCross('mouse',e.clientX-r.left,e.clientY-r.top,performance.now());
+});
+const endPointer=()=>{pointerDown=false; fingerReset('mouse');};
+cv.addEventListener('pointerup',endPointer);
+cv.addEventListener('pointercancel',endPointer);
+
+/* ---------------- Vẽ ---------------- */
+let fpsEMA=60,lastFrame=performance.now();
+function draw(t){
+  requestAnimationFrame(draw);
+  const dtMs=t-lastFrame; lastFrame=t;
+  if(dtMs>0) fpsEMA=fpsEMA*0.92+(1000/dtMs)*0.08;
+  processHands(t);
+
+  // Nhấn/rung: làm mượt bend, rung sau khi giữ chụm
+  let target=bendTarget;
+  if(pinchAnchorY!==null && t-pinchSince>350)
+    target+=Math.sin(t/1000*2*Math.PI*5.4)*20;
+  bendCents+=(target-bendCents)*0.22;
+  if(Math.abs(bendCents)>0.5||activeVoices.size){
+    const rate=Math.pow(2,bendCents/1200);
+    activeVoices.forEach(v=>v.src.playbackRate.setTargetAtTime(rate,AC.currentTime,0.012));
+  }
+  $('chipFps').textContent='FPS '+Math.round(fpsEMA);
+  $('chipInfer').textContent=camOn?('Tracking '+inferMs.toFixed(0)+' ms'):'Tracking —';
+  $('chipBend').textContent='Nhấn/rung: '+(bendCents>=0?'+':'')+Math.round(bendCents)+' cent';
+
+  ctx2d.setTransform(DPR,0,0,DPR,0,0);
+  // Nền: video gương hoặc gradient gỗ
+  if(camOn&&video.readyState>=2){
+    const vw=video.videoWidth,vh=video.videoHeight;
+    const s=Math.max(W/vw,H/vh),dw=vw*s,dh=vh*s;
+    ctx2d.save(); ctx2d.translate(W,0); ctx2d.scale(-1,1);
+    ctx2d.drawImage(video,(W-dw)/2,(H-dh)/2,dw,dh);
+    ctx2d.restore();
+    ctx2d.fillStyle='rgba(16,9,4,0.34)'; ctx2d.fillRect(0,0,W,H);
+  }else{
+    const gr=ctx2d.createLinearGradient(0,0,0,H);
+    gr.addColorStop(0,'#2b1a0d'); gr.addColorStop(0.55,'#1c1108'); gr.addColorStop(1,'#120b06');
+    ctx2d.fillStyle=gr; ctx2d.fillRect(0,0,W,H);
+    ctx2d.fillStyle='rgba(232,179,75,0.10)';
+    ctx2d.beginPath(); ctx2d.ellipse(W/2,H*1.02,W*0.62,H*0.34,0,0,6.29); ctx2d.fill();
+  }
+
+  // Dây đàn
+  for(const str of strings){
+    const g=stringGeom(str.i);
+    str.energy*=Math.exp(-dtMs/420);
+    const amp=str.energy*7;
+    const glow=str.energy;
+    ctx2d.beginPath();
+    const seg=56;
+    for(let k=0;k<=seg;k++){
+      const u=k/seg, x=g.x1+(g.x2-g.x1)*u;
+      const y=g.y+Math.sin(Math.PI*u)*amp*Math.sin(t/34+str.phase)
+                 +Math.sin(2*Math.PI*u)*amp*0.35*Math.sin(t/23+str.phase*2);
+      k===0?ctx2d.moveTo(x,y):ctx2d.lineTo(x,y);
+    }
+    ctx2d.strokeStyle=glow>0.04
+      ?`rgba(255,${205+Math.round(glow*40)},110,${0.55+glow*0.45})`
+      :'rgba(243,231,211,0.42)';
+    ctx2d.lineWidth=glow>0.04?2.4:1.3;
+    ctx2d.shadowColor='rgba(232,179,75,0.9)';
+    ctx2d.shadowBlur=glow*22;
+    ctx2d.stroke();
+    ctx2d.shadowBlur=0;
+    // Nhạn đàn
+    const bx=g.x1+(g.x2-g.x1)*(0.30+str.i*0.022);
+    ctx2d.fillStyle='rgba(232,179,75,0.75)';
+    ctx2d.beginPath();
+    ctx2d.moveTo(bx-5,g.y+7); ctx2d.lineTo(bx+5,g.y+7); ctx2d.lineTo(bx,g.y-1);
+    ctx2d.closePath(); ctx2d.fill();
+    // Tên nốt
+    ctx2d.fillStyle=glow>0.04?'#ffdf8e':'rgba(184,161,132,0.85)';
+    ctx2d.font='600 12px system-ui';
+    ctx2d.textAlign='right';
+    ctx2d.fillText(str.label,g.x1-10,g.y+4);
+  }
+
+  // Hạt sáng
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.life-=dtMs/750; if(p.life<=0){particles.splice(i,1);continue;}
+    p.x+=p.vx*dtMs/1000; p.y+=p.vy*dtMs/1000; p.vy+=130*dtMs/1000;
+    ctx2d.fillStyle=`rgba(255,214,120,${p.life*0.85})`;
+    ctx2d.beginPath(); ctx2d.arc(p.x,p.y,p.r,0,6.29); ctx2d.fill();
+  }
+
+  // Khung tay
+  if($('chkSkel').checked){
+    for(const hand of hands){
+      ctx2d.strokeStyle=hand.pinch?'rgba(200,67,43,0.95)':'rgba(120,255,170,0.8)';
+      ctx2d.lineWidth=2;
+      for(const [a,b] of CONNECTIONS){
+        ctx2d.beginPath();
+        ctx2d.moveTo(hand.pts[a].x,hand.pts[a].y);
+        ctx2d.lineTo(hand.pts[b].x,hand.pts[b].y);
+        ctx2d.stroke();
+      }
+      for(const f of [4,8,12,16,20]){
+        ctx2d.fillStyle=PLUCK_FINGERS.includes(f)?'#ff5a3c':'rgba(255,255,255,0.75)';
+        ctx2d.beginPath(); ctx2d.arc(hand.pts[f].x,hand.pts[f].y,PLUCK_FINGERS.includes(f)?6:4,0,6.29); ctx2d.fill();
+      }
+    }
+  }
+}
+requestAnimationFrame(draw);
+
+/* ---------------- Điều khiển ---------------- */
+$('btnCam').onclick=startCamera;
+$('btnMouse').onclick=()=>{
+  initAudio();
+  setStatus('<b>Chơi bằng chuột:</b> giữ chuột (hoặc chạm) rồi kéo cắt qua các dây. Kéo càng nhanh tiếng càng to. Bật camera bất cứ lúc nào để chơi bằng tay.');
+};
+$('btnDemo').onclick=()=>{
+  initAudio();
+  setStatus('Đang phát đoạn nghe thử — chú ý tiếng á lướt dây và độ ngân của hộp đàn.');
+  const seq=[[5,.75],[7,.7],[8,.8],[10,.75],[8,.65],[7,.7],[5,.8],[3,.65],
+             [5,.7],[7,.75],[10,.85],[12,.9],[10,.7],[8,.75],[7,.65],[8,.8],
+             [5,.7],[3,.6],[2,.65],[3,.7],[5,.95]];
+  seq.forEach(([i,v],k)=>setTimeout(()=>pluck(strings[i],v,(i/15-0.5)*0.8),k*330));
+  setTimeout(()=>{ for(let i=0;i<16;i++) setTimeout(()=>pluck(strings[i],0.55,(i/15-0.5)*0.9),i*55); },seq.length*330+350);
+};
+$('selScale').onchange=e=>{
+  rootMidi=+e.target.value; bufferCache.clear(); buildStrings();
+  setStatus('Đã lên dây lại: <b>'+e.target.selectedOptions[0].textContent+'</b>.');
+};
+$('rngVerb').oninput=e=>{ if(wetGain) wetGain.gain.value=e.target.value/100*0.55; };
+$('btnFull').onclick=()=>{ stage.requestFullscreen&&stage.requestFullscreen(); };
+
+let recorder=null, recChunks=[];
+$('btnRec').onclick=()=>{
+  initAudio();
+  const btn=$('btnRec');
+  if(recorder&&recorder.state==='recording'){ recorder.stop(); return; }
+  try{
+    const stream=cv.captureStream(30);
+    recDest.stream.getAudioTracks().forEach(tr=>stream.addTrack(tr));
+    const mime=['video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm']
+      .find(m=>window.MediaRecorder&&MediaRecorder.isTypeSupported(m));
+    recorder=new MediaRecorder(stream,mime?{mimeType:mime}:undefined);
+    recChunks=[];
+    recorder.ondataavailable=e=>e.data.size&&recChunks.push(e.data);
+    recorder.onstop=()=>{
+      btn.classList.remove('on'); btn.textContent='⏺ Ghi hình';
+      const url=URL.createObjectURL(new Blob(recChunks,{type:'video/webm'}));
+      $('recOut').innerHTML='<a class="dl" href="'+url+'" download="dan-tranh-ao.webm">⬇ Tải video vừa ghi</a>';
+      setStatus('Đã ghi xong. Bấm <b>Tải video vừa ghi</b> để lưu file WebM.');
+    };
+    recorder.start();
+    btn.classList.add('on'); btn.textContent='⏹ Dừng ghi';
+    setStatus('<b>Đang ghi hình…</b> Chơi một đoạn rồi bấm Dừng ghi.');
+  }catch(err){
+    setStatus('Trình duyệt này không hỗ trợ ghi hình từ canvas ('+err.name+'). Hãy dùng Chrome/Edge.');
+  }
+};
+</script>
+</body>
+</html>
